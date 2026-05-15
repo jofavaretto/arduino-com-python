@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <title>Dashboard LED com Flask</title>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    body {
+      background: #f4f6f8;
+    }
+    
+
+    .card {
+      border: none;
+      border-radius: 16px;
+    }
+
+    .titulo {
+      font-weight: 800;
+      color: #222;
+    }
+
+    .subtitulo {
+      color: #666;
+        }
+
+    .led-lampada {
+      width: 200px;
+      height: 130px;
+      border-radius: 50%;
+      margin: 20px auto;
+      border: 4px solid #333;
+      transition: 0.2s;
+    }
+
+    .led-ligado {
+      background: #ffeb3b;
+      box-shadow: 0 0 45px #ffeb3b;
+    }
+
+    .led-desligado {
+      background: #555;
+      box-shadow: none;
+    }
+
+    .numero-card {
+      font-size: 2rem;
+      font-weight: 800;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container mt-4">
+
+  <div class="mb-4">
+    <h2 class="titulo">Dashboard de Controle do LED</h2>
+    <p class="subtitulo">
+      Sistema com Python, Flask, PyFirmata e Arduino Uno no pino {{ pino }}.
+    </p>
+  </div>
+
+  <div class="row g-4">
+
+    <div class="col-md-4">
+      <div class="card shadow p-3">
+        <div class="card-body text-center">
+
+          <h5 class="fw-bold">Estado do Arduino</h5>
+
+          {% if conectado %}
+            <span class="badge bg-success fs-6">Arduino conectado</span>
+          {% else %}
+            <span class="badge bg-warning text-dark fs-6">Modo simulado</span>
+          {% endif %}
+
+          <hr>
+
+          <h5 class="fw-bold">LED no pino {{ pino }}</h5>
+
+          <div id="lampada" class="led-lampada {% if led %}led-ligado{% else %}led-desligado{% endif %}"></div>
+
+          <p>
+            Estado atual:
+            <span id="estado-label" class="badge fs-6 {% if led %}bg-success{% else %}bg-secondary{% endif %}">
+              {% if led %}LIGADO{% else %}DESLIGADO{% endif %}
+            </span>
+          </p>
+
+          <button class="btn btn-success me-2 mb-2" onclick="controlar('ligar')">
+            Ligar LED
+          </button>
+
+          <button class="btn btn-secondary mb-2" onclick="controlar('desligar')">
+            Desligar LED
+          </button>
+
+          <hr>
+
+          <h6 class="fw-bold">Piscar LED</h6>
+
+          <div class="input-group mb-2">
+            <span class="input-group-text">Qtd.</span>
+            <input type="number" id="quantidadePiscadas" class="form-control" value="5" min="1" max="50">
+          </div>
+
+          <div class="input-group mb-3">
+            <span class="input-group-text">Intervalo</span>
+            <input type="number" id="intervaloPiscadas" class="form-control" value="0.3" min="0.1" step="0.1">
+            <span class="input-group-text">s</span>
+          </div>
+
+          <button id="btnPiscar" class="btn btn-danger w-100" onclick="piscarLed()">
+            Piscar LED
+          </button>
+
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-8">
+
+      <div class="row g-3 mb-4">
+
+        <div class="col-md-4">
+          <div class="card shadow p-3 text-center">
+            <h6 class="fw-bold">Ligado</h6>
+            <div id="totalLigado" class="numero-card text-success">{{ total_ligado }}</div>
+          </div>
+        </div>
+
+        <div class="col-md-4">
+          <div class="card shadow p-3 text-center">
+            <h6 class="fw-bold">Desligado</h6>
+            <div id="totalDesligado" class="numero-card text-secondary">{{ total_desligado }}</div>
+          </div>
+        </div>
+
+        <div class="col-md-4">
+          <div class="card shadow p-3 text-center">
+            <h6 class="fw-bold">Piscadas</h6>
+            <div id="totalPiscadas" class="numero-card text-danger">{{ total_piscadas }}</div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="card shadow p-3">
+        <div class="card-body">
+
+          <h5 class="fw-bold">Histórico de Ações</h5>
+
+          <table class="table table-sm table-striped mt-3">
+            <thead>
+              <tr>
+                <th>Hora</th>
+                <th>Ação</th>
+              </tr>
+            </thead>
+
+            <tbody id="tabela-historico">
+              {% for item in historico[-10:] | reverse %}
+              <tr>
+                <td>{{ item.hora }}</td>
+                <td>{{ item.acao }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+
+        </div>
+      </div>
+
+      <div class="card shadow p-3 mt-4">
+        <div class="card-body">
+          <h5 class="fw-bold">Gráfico de Interações</h5>
+          <canvas id="graficoLed" height="100"></canvas>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<!-- 
+  Esse bloco guarda os dados iniciais vindos do Flask.
+  Assim evitamos erro visual do VS Code dentro do JavaScript.
+-->
+<script id="dados-iniciais" type="application/json">
+{
+  "led": {{ led | tojson }},
+  "historico": {{ historico | tojson }},
+  "total_ligado": {{ total_ligado | tojson }},
+  "total_desligado": {{ total_desligado | tojson }},
+  "total_piscadas": {{ total_piscadas | tojson }}
+}
+</script>
+
+<script>
+  const dadosIniciais = JSON.parse(document.getElementById("dados-iniciais").textContent);
+
+  const ctx = document.getElementById("graficoLed");
+
+  const graficoLed = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: ["Ligado", "Desligado", "Piscadas"],
+      datasets: [{
+        label: "Quantidade de interações",
+        data: [
+          dadosIniciais.total_ligado,
+          dadosIniciais.total_desligado,
+          dadosIniciais.total_piscadas
+        ],
+        borderWidth: 1
+      }]
+    },
+    options: {
+      responsive: true,
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {
+            precision: 0
+          }
+        }
+      }
+    }
+  });
+
+  function controlar(acao) {
+    fetch("/led/" + acao)
+      .then(resposta => resposta.json())
+      .then(dados => {
+        atualizarInterface(dados);
+      });
+  }
+
+  function piscarLed() {
+    const quantidade = document.getElementById("quantidadePiscadas").value;
+    const intervalo = document.getElementById("intervaloPiscadas").value;
+    const btnPiscar = document.getElementById("btnPiscar");
+
+    btnPiscar.disabled = true;
+    btnPiscar.innerText = "Piscando...";
+
+    fetch("/led/piscar", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        quantidade: quantidade,
+        intervalo: intervalo
+      })
+    })
+    .then(resposta => resposta.json())
+    .then(dados => {
+      atualizarInterface(dados);
+      btnPiscar.disabled = false;
+      btnPiscar.innerText = "Piscar LED";
+    });
+  }
+
+  function atualizarInterface(dados) {
+    const lampada = document.getElementById("lampada");
+    const estadoLabel = document.getElementById("estado-label");
+    const tabela = document.getElementById("tabela-historico");
+
+    const totalLigado = document.getElementById("totalLigado");
+    const totalDesligado = document.getElementById("totalDesligado");
+    const totalPiscadas = document.getElementById("totalPiscadas");
+
+    if (dados.led === true) {
+      lampada.classList.remove("led-desligado");
+      lampada.classList.add("led-ligado");
+
+      estadoLabel.innerText = "LIGADO";
+      estadoLabel.className = "badge fs-6 bg-success";
+    } else {
+      lampada.classList.remove("led-ligado");
+      lampada.classList.add("led-desligado");
+
+      estadoLabel.innerText = "DESLIGADO";
+      estadoLabel.className = "badge fs-6 bg-secondary";
+    }
+
+    totalLigado.innerText = dados.total_ligado;
+    totalDesligado.innerText = dados.total_desligado;
+    totalPiscadas.innerText = dados.total_piscadas;
+
+    tabela.innerHTML = "";
+
+    let ultimos = dados.historico.slice(-10).reverse();
+
+    ultimos.forEach(item => {
+      tabela.innerHTML += `
+        <tr>
+          <td>${item.hora}</td>
+          <td>${item.acao}</td>
+        </tr>
+      `;
+    });
+
+    graficoLed.data.datasets[0].data = [
+      dados.total_ligado,
+      dados.total_desligado,
+      dados.total_piscadas
+    ];
+
+    graficoLed.update();
+  }
+</script>
+
+</body>
+</html>
